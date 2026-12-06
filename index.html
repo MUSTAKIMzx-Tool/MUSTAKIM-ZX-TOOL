@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MUSTAKIM_ZX_TOOL - PDF Text Editor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif}
+body{background:#0a0a0a;color:#eee;min-height:100vh}
+header{background:linear-gradient(90deg,#000,#111);border-bottom:2px solid #ff3333;padding:12px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+header h1{font-size:1.3em;color:#fff}
+header h1 span{color:#ff3333}
+.btn{background:#222;color:#fff;border:1px solid #444;padding:10px 18px;border-radius:6px;cursor:pointer;font-size:.95em;transition:.2s}
+.btn:hover,.btn.active{background:#ff3333;border-color:#ff3333}
+main{max-width:1100px;margin:0 auto;padding:20px}
+#dropzone{border:2px dashed #555;border-radius:12px;padding:50px 20px;text-align:center;margin-bottom:20px}
+#dropzone.dragover{border-color:#ff3333;background:#1a0a0a}
+#dropzone h2{color:#ff3333;margin-bottom:10px}
+#dropzone p{color:#999;margin-bottom:15px}
+#toolbar{display:none;gap:8px;flex-wrap:wrap;margin-bottom:15px;position:sticky;top:0;background:#0a0a0a;padding:10px 0;z-index:50}
+#pageWrap{position:relative;box-shadow:0 0 20px rgba(0,0,0,.5);margin-bottom:20px;display:none}
+#pdfCanvas{width:100%;display:block;background:#fff}
+.text-input{position:absolute;background:rgba(255,255,80,.4);border:2px solid #ff3333;outline:none;
+  padding:2px 4px;color:#000;cursor:text;white-space:pre-wrap;min-width:60px;min-height:24px;line-height:1.2;z-index:10}
+.dragHandle{position:absolute;width:24px;height:24px;background:#222;border:1px solid #ff3333;border-radius:5px;
+  color:#ff3333;cursor:grab;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:bold;
+  z-index:20;user-select:none;-webkit-user-select:none;touch-action:none;line-height:1}
+.dragHandle:active{cursor:grabbing;background:#ff3333;color:#fff}
+.drag-ghost{position:absolute;border:2px dashed #ff3333;background:rgba(255,255,80,.35);color:#000;
+  cursor:grabbing;white-space:pre;padding:1px 3px;z-index:15;pointer-events:none;user-select:none}
+#editCount{display:none;color:#888;font-size:.9em;margin-bottom:10px}
+#editCount b{color:#ff3333}
+footer{margin-top:20px;padding:15px;text-align:center;color:#666;border-top:1px solid #222;font-size:.85em}
+.info-box{background:#111;border:1px solid #333;border-radius:8px;padding:12px 15px;margin:10px auto;max-width:680px;line-height:1.8;font-size:.92em}
+kbd{background:#222;border:1px solid #444;border-radius:4px;padding:1px 6px;font-size:.85em;color:#fff}
+.edit-log{background:#0d0d0d;border:1px solid #333;border-radius:8px;padding:10px;max-height:140px;overflow-y:auto;font-size:.8em;line-height:1.6;color:#aaa}
+.edit-log div{border-bottom:1px solid #1a1a1a;padding:3px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>MUSTAKIM <span>ZX</span> TOOL</h1>
+  <button class="btn" id="saveBtn">💾 SAVE PDF</button>
+</header>
+
+<main>
+  <div id="dropzone">
+    <h2>📄 PDF file yahan drag karo</h2>
+    <p>— YA —</p>
+    <input type="file" id="fileInput" accept="application/pdf" hidden>
+    <button class="btn" onclick="document.getElementById('fileInput').click()">📁 FILE CHOOSE KARO</button>
+  </div>
+
+  <div id="toolbar">
+    <button class="btn active" id="modeText">✏️ TEXT EDIT</button>
+    <button class="btn" id="modeAdd">➕ ADD TEXT</button>
+    <button class="btn" id="modeMove">✋ MOVE</button>
+    <button class="btn" id="modeErase">🧽 ERASER</button>
+    <button class="btn" id="undoBtn">↶ UNDO</button>
+    <button class="btn" id="newFileBtn">🔄 NEW FILE</button>
+  </div>
+
+  <div id="pageWrap">
+    <canvas id="pdfCanvas"></canvas>
+  </div>
+
+  <p id="editCount"><b id="countNum">0</b> EDITS · SAB KUCH LOCAL — KOI UPLOAD NAHI</p>
+
+  <div class="info-box">
+    <kbd>TAP</kbd> text line par click → type karo · <kbd>ENTER</kbd> apply · <kbd>ESC</kbd> cancel<br>
+    ✍️ Naya text likhte waqt <b>⠿ handle</b> se drag karke move karo · <kbd>MOVE MODE</kbd> mein placed text ko pakad kar ghumao<br>
+    <kbd>CTRL+Z</kbd> undo · <kbd>CTRL+S</kbd> save download
+  </div>
+
+  <div class="edit-log" id="editLog"><div><b>EDIT LOG</b></div></div>
+</main>
+
+<footer>POWERED BY PDF.JS + PDF-LIB · SAB KUCH LOCAL DEVICE PAR<br><br><b>© 2026 MUSTAKIM SARDAR</b></footer>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const S = 1.5; // render scale (canvas internal)
+let pdfBytes=null, currentPdf=null, currentPage=1;
+let mode='text', editCount=0, edits=[], editingBox=null;
+
+const canvas=document.getElementById('pdfCanvas');
+const ctx=canvas.getContext('2d');
+const pageWrap=document.getElementById('pageWrap');
+
+/* ---------- FILE LOAD ---------- */
+document.getElementById('fileInput').addEventListener('change',e=>{
+  if(e.target.files[0]) loadFile(e.target.files[0]);
+});
+const dz=document.getElementById('dropzone');
+dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('dragover')});
+dz.addEventListener('dragleave',()=>dz.classList.remove('dragover'));
+dz.addEventListener('drop',e=>{
+  e.preventDefault();dz.classList.remove('dragover');
+  if(e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+});
+async function loadFile(file){
+  pdfBytes=new Uint8Array(await file.arrayBuffer());
+  openPdf(pdfBytes);
+}
+async function openPdf(bytes){
+  currentPdf=await pdfjsLib.getDocument({data:bytes.slice()}).promise;
+  dz.style.display='none';
+  document.getElementById('toolbar').style.display='flex';
+  pageWrap.style.display='block';
+  document.getElementById('editCount').style.display='block';
+  currentPage=1; edits=[]; editCount=0; update();
+  renderPage();
+  logAdd('PDF khula — '+currentPdf.numPages+' page(s)');
+}
+
+/* ---------- RENDER ---------- */
+function renderPage(){
+  currentPdf.getPage(currentPage).then(page=>{
+    const vp=page.getViewport({scale:S});
+    canvas.width=vp.width; canvas.height=vp.height;
+    ctx.fillStyle='#fff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+    page.render({canvasContext:ctx,viewport:vp}).promise.then(()=>{
+      edits.filter(ed=>ed.page===currentPage).forEach(drawEditOnCanvas);
+    });
+  });
+}
+function drawEditOnCanvas(ed){
+  ctx.save();
+  if(ed.cover){ ctx.fillStyle='#fff'; ctx.fillRect(ed.cover.x,ed.cover.y,ed.cover.w,ed.cover.h); }
+  if(ed.text){
+    ctx.fillStyle=ed.color||'#000';
+    ctx.font=ed.fontSize+'px sans-serif';
+    ctx.fillText(ed.text, ed.x, ed.baseline);
+    ed.w=ctx.measureText(ed.text).width; // move hit-test ke liye width save karo
+  }
+  ctx.restore();
+}
+
+/* ---------- TEXT HIT-TEST ---------- */
+async function findTextAt(x,y){
+  const page=await currentPdf.getPage(currentPage);
+  const tc=await page.getTextContent();
+  const vp=page.getViewport({scale:S});
+  let best=null, bestDist=Infinity;
+  for(const item of tc.items){
+    if(!item.str || !item.str.trim() || !item.transform) continue;
+    const tx=pdfjsLib.Util.transform(vp.transform, item.transform);
+    const fh=Math.hypot(tx[2],tx[3]);
+    const l=tx[4];
+    const t=tx[5]-fh;
+    const w=(item.width||fh*item.str.length)*S;
+    const h=fh;
+    const dx = x<l ? l-x : (x>l+w ? x-(l+w) : 0);
+    const dy = y<t ? t-y : (y>t+h ? y-(t+h) : 0);
+    const d=Math.hypot(dx,dy);
+    if(d<bestDist){
+      bestDist=d; best=item;
+      best.geom={l,t,w,h,fh,baseline:tx[5]};
+    }
+  }
+  return (best && bestDist<30) ? best : null;
+}
+
+/* ---------- EDIT HIT-TEST (MOVE MODE ke liye) ---------- */
+function findEditNear(x,y){
+  let best=null, bestDist=25;
+  for(const ed of edits){
+    if(ed.page!==currentPage || !ed.text) continue;
+    const w=ed.w||ed.fontSize*ed.text.length*0.6;
+    const l=ed.x, t=ed.baseline-ed.fontSize, h=ed.fontSize*1.3;
+    const dx = x<l ? l-x : (x>l+w ? x-(l+w) : 0);
+    const dy = y<t ? t-y : (y>t+h ? y-(t+h) : 0);
+    const d=Math.hypot(dx,dy);
+    if(d<bestDist){ bestDist=d; best=ed; }
+  }
+  return best;
+}
+
+/* ---------- MODES ---------- */
+function setMode(m){
+  mode=m;
+  document.getElementById('modeText').classList.toggle('active',m==='text');
+  document.getElementById('modeAdd').classList.toggle('active',m==='add');
+  document.getElementById('modeMove').classList.toggle('active',m==='move');
+  document.getElementById('modeErase').classList.toggle('active',m==='erase');
+  pageWrap.style.touchAction=(m==='move')?'none':'';
+}
+document.getElementById('modeText').onclick=()=>setMode('text');
+document.getElementById('modeAdd').onclick=()=>setMode('add');
+document.getElementById('modeMove').onclick=()=>setMode('move');
+document.getElementById('modeErase').onclick=()=>setMode('erase');
+
+/* ---------- CANVAS CLICK ---------- */
+pageWrap.addEventListener('click',async e=>{
+  if(editingBox){ commitEdit(); return; }
+  if(mode==='move') return;
+  const rect=canvas.getBoundingClientRect();
+  const x=(e.clientX-rect.left)*(canvas.width/rect.width);
+  const y=(e.clientY-rect.top)*(canvas.height/rect.height);
+
+  if(mode==='add'){ spawnInput(x,y,'','add',null); return; }
+  if(mode==='erase'){ eraseAt(x,y); return; }
+
+  const item=await findTextAt(x,y);
+  if(item && item.geom){
+    spawnInput(x,y,item.str,'edit',item.geom);
+  }else{
+    spawnInput(x,y,'','add',null);
+  }
+});
+
+/* ---------- EDITABLE BOX ---------- */
+function spawnInput(cx,cy,text,type,geom){
+  const rect=canvas.getBoundingClientRect();
+  const f=rect.width/canvas.width;
+  const d=document.createElement('div');
+  d.className='text-input';
+  d.contentEditable='true';
+  d.spellcheck=false;
+  d.textContent=text;
+
+  let l,t,w,fh;
+  if(geom){ l=geom.l; t=geom.t; w=geom.w; fh=geom.fh; }
+  else    { l=cx;      t=cy;    w=160;   fh=18; }
+  d.style.left=(l*f)+'px';
+  d.style.top=(t*f)+'px';
+  d.style.minWidth=Math.max(60,w*f)+'px';
+  d.style.fontSize=Math.max(11,fh*f)+'px';
+  pageWrap.appendChild(d);
+
+  // DRAG HANDLE — is box ko ghisakar kahin bhi le jao
+  const hd=document.createElement('div');
+  hd.className='dragHandle';
+  hd.textContent='⠿';
+  hd.title='Drag karke move karo';
+  hd.style.left=(l*f-28)+'px';
+  hd.style.top=(t*f)+'px';
+  pageWrap.appendChild(hd);
+
+  let mv=false, mx=0, my=0, bl=0, bt=0;
+  hd.addEventListener('pointerdown',ev=>{
+    ev.preventDefault(); ev.stopPropagation();
+    mv=true; mx=ev.clientX; my=ev.clientY;
+    bl=parseFloat(d.style.left); bt=parseFloat(d.style.top);
+  });
+  const onMv=ev=>{
+    if(!mv) return;
+    const nl=bl+ev.clientX-mx, nt=bt+ev.clientY-my;
+    d.style.left=nl+'px'; d.style.top=nt+'px';
+    hd.style.left=(nl-28)+'px'; hd.style.top=nt+'px';
+    if(editingBox){
+      editingBox.cx=nl*(canvas.width/rect.width);
+      editingBox.cy=nt*(canvas.height/rect.height);
+    }
+  };
+  const onUp=()=>{ mv=false; };
+  window.addEventListener('pointermove',onMv);
+  window.addEventListener('pointerup',onUp);
+  const cleanup=()=>{
+    window.removeEventListener('pointermove',onMv);
+    window.removeEventListener('pointerup',onUp);
+  };
+  hd.addEventListener('click',ev=>ev.stopPropagation());
+
+  editingBox={el:d,type,cx,cy,text,geom,handle:hd,cleanup};
+
+  // FOCUS — multiple strategies (mobile ke liye zaroori)
+  d.style.display='block';
+  const focusIt=()=>{
+    if(!document.body.contains(d)) return;
+    d.focus();
+    try{
+      const r=document.createRange();
+      r.selectNodeContents(d);
+      r.collapse(false);
+      const s=window.getSelection();
+      s.removeAllRanges(); s.addRange(r);
+    }catch(err){}
+  };
+  focusIt();
+  requestAnimationFrame(focusIt);
+  setTimeout(focusIt,80);
+  setTimeout(focusIt,250);
+
+  d.addEventListener('keydown',ev=>{
+    ev.stopPropagation();
+    if(ev.key==='Enter'&&!ev.shiftKey){ev.preventDefault();commitEdit();}
+    if(ev.key==='Escape'){ev.preventDefault();cancelEdit();}
+  });
+  ['click','mousedown','touchstart','pointerdown','dblclick'].forEach(ev=>
+    d.addEventListener(ev,ev2=>ev2.stopPropagation()));
+}
+
+function killBox(){
+  if(!editingBox) return;
+  editingBox.el.remove();
+  if(editingBox.handle) editingBox.handle.remove();
+  if(editingBox.cleanup) editingBox.cleanup();
+  editingBox=null;
+}
+
+function commitEdit(){
+  if(!editingBox) return;
+  const t=editingBox.el.textContent.trim();
+  const {type,cx,cy,geom}=editingBox;
+  killBox();
+  if(!t) return;
+
+  const ed={page:currentPage,type,text:t,color:'#000'};
+  if(geom && type==='edit'){
+    ed.cover={x:geom.l-1,y:geom.t-1,w:geom.w+6,h:geom.fh+3};
+    ed.x=geom.l+1; ed.baseline=geom.baseline; ed.fontSize=geom.fh;
+  }else{
+    ed.x=cx; ed.baseline=cy+16; ed.fontSize=16;
+  }
+  drawEditOnCanvas(ed);
+  edits.push(ed); editCount++;
+  logAdd('['+type.toUpperCase()+'] → "'+(t.length>30?t.slice(0,30)+'…':t)+'"');
+  update();
+}
+function cancelEdit(){
+  killBox();
+}
+
+/* ---------- MOVE MODE — placed text ko drag karke ghumaao ---------- */
+let dragEd=null, dragOff=null, dragNew=null, ghost=null;
+const ghostX=e=>{
+  const rect=canvas.getBoundingClientRect();
+  return {
+    x:(e.clientX-rect.left)*(canvas.width/rect.width),
+    y:(e.clientY-rect.top)*(canvas.height/rect.height)
+  };
+};
+function updateGhost(nx,nb){
+  if(!ghost||!dragEd) return;
+  const rect=canvas.getBoundingClientRect();
+  const f=rect.width/canvas.width;
+  ghost.style.left=(nx*f)+'px';
+  ghost.style.top=((nb-dragEd.fontSize)*f)+'px';
+  ghost.style.fontSize=Math.max(11,dragEd.fontSize*f)+'px';
+}
+pageWrap.addEventListener('pointerdown',e=>{
+  if(mode!=='move' || editingBox) return;
+  const {x,y}=ghostX(e);
+  const ed=findEditNear(x,y);
+  if(!ed) return;
+  dragEd=ed;
+  dragOff={dx:x-ed.x, dy:y-ed.baseline};
+  dragNew=null;
+  ghost=document.createElement('div');
+  ghost.className='drag-ghost';
+  ghost.textContent=ed.text;
+  pageWrap.appendChild(ghost);
+  updateGhost(ed.x, ed.baseline);
+  e.preventDefault();
+});
+window.addEventListener('pointermove',e=>{
+  if(!dragEd||!ghost) return;
+  const {x,y}=ghostX(e);
+  dragNew={x:x-dragOff.dx, baseline:y-dragOff.dy};
+  updateGhost(dragNew.x, dragNew.baseline);
+});
+window.addEventListener('pointerup',()=>{
+  if(!dragEd) return;
+  if(ghost) ghost.remove();
+  if(dragNew){
+    const cdx=dragNew.x-dragEd.x, cdy=dragNew.baseline-dragEd.baseline;
+    if(dragEd.cover){ dragEd.cover.x+=cdx; dragEd.cover.y+=cdy; }
+    dragEd.x=dragNew.x;
+    dragEd.baseline=dragNew.baseline;
+    logAdd('[MOVE] "'+(dragEd.text.length>20?dragEd.text.slice(0,20)+'…':dragEd.text)+'" naye position par');
+  }
+  dragEd=null; ghost=null; dragNew=null;
+  renderPage();
+});
+
+/* ---------- ERASER ---------- */
+function eraseAt(x,y){
+  const ed={page:currentPage,type:'erase',text:'',
+    cover:{x:x-10,y:y-10,w:120,h:24}};
+  findTextAt(x,y).then(item=>{
+    if(item&&item.geom){
+      ed.cover={x:item.geom.l-1,y:item.geom.t-1,w:item.geom.w+6,h:item.geom.fh+3};
+    }
+    drawEditOnCanvas(ed); edits.push(ed); editCount++;
+    logAdd('[ERASE] area covered'); update();
+  });
+}
+
+/* ---------- UNDO ---------- */
+function undo(){
+  if(!edits.length) return;
+  edits.pop(); editCount=edits.length;
+  renderPage();
+  logAdd('[UNDO] last edit removed');
+  update();
+}
+function update(){document.getElementById('countNum').textContent=editCount}
+function logAdd(msg){
+  const d=document.createElement('div');
+  d.textContent=new Date().toLocaleTimeString()+'  '+msg;
+  document.getElementById('editLog').prepend(d);
+}
+
+/* ---------- GLOBAL SHORTCUTS ---------- */
+document.addEventListener('keydown',e=>{
+  if(editingBox) return;
+  if(e.ctrlKey&&e.key==='z'){e.preventDefault();undo();}
+  if(e.ctrlKey&&e.key==='s'){e.preventDefault();savePdf();}
+});
+
+/* ---------- SAVE PDF ---------- */
+async function savePdf(){
+  if(!pdfBytes){ alert('Pehle PDF kholo!'); return; }
+  try{
+    const doc=await PDFLib.PDFDocument.load(pdfBytes);
+    for(let p=1;p<=doc.getPageCount();p++){
+      const pageEdits=edits.filter(e=>e.page===p);
+      if(!pageEdits.length) continue;
+      const page=doc.getPage(p-1);
+      const {width,height}=page.getSize();
+      const kx=width/canvas.width, ky=height/canvas.height;
+      for(const ed of pageEdits){
+        if(ed.cover){
+          page.drawRectangle({
+            x:ed.cover.x*kx, y:height-(ed.cover.y+ed.cover.h)*ky,
+            width:ed.cover.w*kx, height:ed.cover.h*ky,
+            color:PDFLib.rgb(1,1,1)
+          });
+        }
+        if(ed.text){
+          try{
+            page.drawText(ed.text,{
+              x:ed.x*kx, y:height-ed.baseline*ky,
+              size:ed.fontSize*ky*0.85, color:PDFLib.rgb(0,0,0)
+            });
+          }catch(err){
+            logAdd('⚠️ "'+ed.text.slice(0,15)+'" PDF mein nahi likha ja saka (Hindi/Unicode font limit)');
+          }
+        }
+      }
+    }
+    const saved=await doc.save();
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([saved],{type:'application/pdf'}));
+    a.download='edited_mustakim_zx.pdf';
+    a.click();
+    logAdd('[SAVE] PDF downloaded ✓');
+  }catch(err){ alert('Save error: '+err.message); }
+}
+document.getElementById('saveBtn').onclick=savePdf;
+document.getElementById('undoBtn').onclick=undo;
+document.getElementById('newFileBtn').onclick=()=>location.reload();
+</script>
+</body>
+</html>
